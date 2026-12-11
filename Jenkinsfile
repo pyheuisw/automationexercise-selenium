@@ -2,7 +2,7 @@ pipeline {
    agent any
    triggers {
        pollSCM('H/5 * * * *')
-       cron('TZ=Asia/Seoul\n0 15 * * 1-5')gir
+       cron('TZ=Asia/Seoul\n0 15 * * 1-5')
    }
    stages {
        stage('Windows 실행 확인') {
