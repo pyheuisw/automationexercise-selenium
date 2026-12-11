@@ -2,6 +2,7 @@ import json       # 파이썬 데이터(dict)를 예쁜 JSON 글자로 바꿔주
 import allure     # 테스트 결과를 리포트로 기록해 주는 Allure 도구 불러오기
 import requests   # 인터넷 주소로 GET/POST 요청을 보내는 도구 불러오기
 # 모든 API 주소 앞부분이 똑같아서 BASE_URL이라는 변수(상자)에 저장해 둠
+import pytest  # import 모여있는 곳에 추가해도 되고, 여기에 둬도 동작해요
 
 
 BASE_URL = "https://automationexercise.com/api"
@@ -43,3 +44,40 @@ def test_post_all_products_list_not_allowed():
        assert res.status_code == 200                   # 겉 HTTP 코드는 200
        assert data["responseCode"] == 405              # 안쪽 responseCode는 405
        assert "not supported" in data["message"]       # message 문장 안에 "not supported"가 포함(in)되어 있는지 확인
+
+
+
+@allure.feature("상품 API")
+@allure.title("API 5: 상품 검색 성공 - '{keyword}' (POST 200)")
+@pytest.mark.parametrize("keyword", ["top", "tshirt", "jean"])  # keyword에 3개 단어를 차례로 넣어 3번 실행
+def test_search_product_success(keyword):                       # 괄호 안 keyword로 위 단어를 하나씩 받음
+   with allure.step(f"POST /searchProduct 요청 (검색어: {keyword})"):
+       # data= 안에 검색어를 담아 POST 요청 보내기
+       res = requests.post(f"{BASE_URL}/searchProduct", data={"search_product": keyword})
+       data = res.json()
+       allure.attach(
+           json.dumps(data, ensure_ascii=False, indent=2)[:1500],
+           name=f"검색 결과 ({keyword})",
+           attachment_type=allure.attachment_type.JSON,
+       )
+   with allure.step("응답 코드 200 및 검색 결과 존재 여부 검증"):
+       assert res.status_code == 200        # 겉 HTTP 코드 200 확인
+       assert data["responseCode"] == 200   # 안쪽 responseCode 200 확인
+       assert len(data["products"]) > 0     # 검색된 상품이 1개 이상인지 확인
+
+@allure.feature("상품 API")
+@allure.title("API 6: 필수 파라미터 누락 시 400 반환")
+def test_search_product_missing_param():
+   with allure.step("search_product 없이 POST /searchProduct 요청"):
+       # 일부러 data= 없이 빈손으로 POST 요청 보내기 (예외 케이스 테스트)
+       res = requests.post(f"{BASE_URL}/searchProduct")
+       data = res.json()
+       allure.attach(
+           json.dumps(data, ensure_ascii=False, indent=2),
+           name="에러 응답 JSON",
+           attachment_type=allure.attachment_type.JSON,
+       )
+   with allure.step("안쪽 responseCode 400 및 안내 문구 검증"):
+       assert res.status_code == 200                            # 겉은 200
+       assert data["responseCode"] == 400                       # 안쪽이 400(잘못된 요청)인지 확인
+       assert "search_product" in data["message"]               # 어떤 파라미터가 빠졌는지 친절히 알려주는지 확인
