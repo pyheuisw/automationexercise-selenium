@@ -10,6 +10,7 @@ permissions:
 jobs:
   ai-review:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,11 +22,16 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 - << 'EOF'
-          import json, os, subprocess, urllib.request
+          import json, os, subprocess, sys, urllib.error, urllib.request
 
+          def log(message):
+              print(message, flush=True)
+
+          log("Collecting git diff...")
           diff = subprocess.check_output(["git", "diff", "HEAD~1", "HEAD"], text=True)[:8000]
           if not diff.strip():
               diff = "변경된 코드 내용이 없습니다."
+          log(f"Diff collected ({len(diff)} chars).")
 
           prompt = (
               "너는 5년 차 QA 엔지니어야. 아래 Git 커밋 변경사항(diff)을 보고 "
@@ -34,17 +40,28 @@ jobs:
           )
 
           api_key = os.environ["GEMINI_API_KEY"]
-          url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key={api_key}"
+          url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={api_key}"
           body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode()
           req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
 
-          with urllib.request.urlopen(req) as res:
-              data = json.loads(res.read().decode())
+          log("Requesting Gemini review...")
+          try:
+              with urllib.request.urlopen(req, timeout=30) as res:
+                  data = json.loads(res.read().decode())
+          except urllib.error.HTTPError as e:
+              log(f"Gemini API HTTPError: {e.code} {e.reason}")
+              log(e.read().decode(errors="replace"))
+              sys.exit(1)
+          except Exception as e:
+              log(f"Gemini API request failed: {e}")
+              sys.exit(1)
 
+          log("Gemini response received.")
           review = data["candidates"][0]["content"]["parts"][0]["text"]
 
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
               f.write("## 🤖 AI QA 코드 리뷰\n\n" + review + "\n")
+          log("Review written to step summary.")
 
           repo = os.environ["GITHUB_REPOSITORY"]
           sha = os.environ["GITHUB_SHA"]
@@ -59,5 +76,12 @@ jobs:
                   "Content-Type": "application/json",
               },
           )
-          urllib.request.urlopen(comment_req)
+          log("Posting commit comment...")
+          try:
+              with urllib.request.urlopen(comment_req, timeout=30) as res:
+                  log(f"Commit comment posted (HTTP {res.status}).")
+          except urllib.error.HTTPError as e:
+              log(f"GitHub API HTTPError: {e.code} {e.reason}")
+              log(e.read().decode(errors="replace"))
+              sys.exit(1)
           EOF
