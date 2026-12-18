@@ -1,0 +1,63 @@
+name: AI QA Code Review
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  ai-review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Run Gemini QA Review
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - << 'EOF'
+          import json, os, subprocess, urllib.request
+
+          diff = subprocess.check_output(["git", "diff", "HEAD~1", "HEAD"], text=True)[:8000]
+          if not diff.strip():
+              diff = "변경된 코드 내용이 없습니다."
+
+          prompt = (
+              "너는 5년 차 QA 엔지니어야. 아래 Git 커밋 변경사항(diff)을 보고 "
+              "1) 변경 내용 한 줄 요약, 2) QA 관점에서 확인할 테스트 포인트 3가지를 한국어로 깔끔하게 정리해 줘.\n\n"
+              f"{diff}"
+          )
+
+          api_key = os.environ["GEMINI_API_KEY"]
+          url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key={api_key}"
+          body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode()
+          req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+
+          with urllib.request.urlopen(req) as res:
+              data = json.loads(res.read().decode())
+
+          review = data["candidates"][0]["content"]["parts"][0]["text"]
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write("## 🤖 AI QA 코드 리뷰\n\n" + review + "\n")
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["GITHUB_SHA"]
+          comment_url = f"https://api.github.com/repos/{repo}/commits/{sha}/comments"
+          comment_body = json.dumps({"body": "## 🤖 AI QA 코드 리뷰\n\n" + review}).encode()
+          comment_req = urllib.request.Request(
+              comment_url,
+              data=comment_body,
+              headers={
+                  "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+                  "Accept": "application/vnd.github+json",
+                  "Content-Type": "application/json",
+              },
+          )
+          urllib.request.urlopen(comment_req)
+          EOF
